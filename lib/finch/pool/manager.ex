@@ -222,6 +222,26 @@ defmodule Finch.Pool.Manager do
       :retry
   end
 
+  # Used by Finch.start_pool/3 when the pool supervisor is registered. Like a
+  # request, it waits on a supervisor that has no registered pool: the pool may
+  # be about to stop on idle, or the supervisor about to shut down after it.
+  @doc false
+  @spec pool_started?(Finch.name(), Finch.Pool.t()) :: boolean()
+  def pool_started?(finch_name, %Finch.Pool{} = pool) do
+    pool_name = Finch.Pool.to_name(pool)
+
+    with [] <- Registry.lookup(finch_name, pool_name),
+         [{pool_supervisor, {pool_mod, _pool_count}}] <-
+           Registry.lookup(supervisor_registry_name(finch_name), pool_name) do
+      deadline = System.monotonic_time(:millisecond) + @default_pool_timeout
+      wait_for_pool_initialization(pool_supervisor, pool_mod, deadline) != :retry
+    else
+      # The supervisor is already gone
+      [] -> false
+      _pools -> true
+    end
+  end
+
   defp expired?(:infinity), do: false
   defp expired?(deadline), do: System.monotonic_time(:millisecond) >= deadline
 
