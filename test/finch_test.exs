@@ -542,6 +542,9 @@ defmodule FinchTest do
       # Use short absolute path (Unix socket path length limit)
       socket_path = "/tmp/finch-tls-#{System.unique_integer([:positive])}.sock"
       {:ok, _} = MockSocketServer.start(address: {:local, socket_path}, transport: :ssl)
+      # Closing the listening socket leaves the file. A later run whose
+      # unique integer matches would fail to listen with :eaddrinuse.
+      on_exit(fn -> File.rm(socket_path) end)
 
       start_supervised!(
         {Finch,
@@ -586,6 +589,9 @@ defmodule FinchTest do
       # Use short path as some unix systems have path limit
       socket_path = "/tmp/finch-url-#{System.unique_integer([:positive])}.sock"
       {:ok, _} = MockSocketServer.start(address: {:local, socket_path})
+      # Closing the listening socket leaves the file. A later run whose
+      # unique integer matches would fail to listen with :eaddrinuse.
+      on_exit(fn -> File.rm(socket_path) end)
 
       start_supervised!({
         Finch,
