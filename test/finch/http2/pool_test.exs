@@ -55,7 +55,15 @@ defmodule Finch.HTTP2.PoolTest do
 
     pool = Finch.Pool.from_name({:https, "localhost", port, :default})
     config = Enum.into(pool_opts, defaults)
-    Pool.start_link({pool, :pool_name, :test, config, 1})
+    # Under the test supervisor, the pool stops, and unregisters, before this
+    # test's Registry and listener. Linked to the test process, it could
+    # unregister after the next test started its own, and that test would
+    # receive the {:unregister, ...} message.
+    start_supervised(%{
+      id: make_ref(),
+      start: {Pool, :start_link, [{pool, :pool_name, :test, config, 1}]},
+      restart: :temporary
+    })
   end
 
   describe "request body flow control" do
