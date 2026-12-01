@@ -1312,9 +1312,10 @@ defmodule Finch.HTTP2.PoolTest do
           start_pool(port)
         end)
 
-      # Close the server to force disconnection, sleep just to yield the process
+      # Close the server to force disconnection, and wait until the pool
+      # handled it (it unregisters when it disconnects)
       :ok = :ssl.close(server_socket())
-      Process.sleep(1)
+      assert_unregistered()
 
       assert {:error, %Finch.Error{reason: :disconnected}} = Pool.ping(pool)
     end
@@ -1355,7 +1356,8 @@ defmodule Finch.HTTP2.PoolTest do
         goaway(last_stream_id: stream_id, error_code: :no_error, debug_data: "bye")
       ])
 
-      Process.sleep(1)
+      # The pool unregisters when it enters read_only state
+      assert_unregistered()
 
       assert {:error, %Finch.Error{reason: :read_only}} = Pool.ping(pool)
 
