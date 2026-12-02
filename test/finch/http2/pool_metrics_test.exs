@@ -69,8 +69,11 @@ defmodule Finch.HTTP2.PoolMetricsTest do
               }
             ]} = Finch.get_pool_status(finch_name, url)
 
+    # The pool updates in_flight_requests when the response is done,
+    # after it sent the status, so wait for :done.
     Enum.each(refs, fn req_ref ->
       assert_receive {^req_ref, {:status, 200}}, 1000
+      assert_receive {^req_ref, :done}, 1000
     end)
 
     assert {:ok,
@@ -175,8 +178,11 @@ defmodule Finch.HTTP2.PoolMetricsTest do
 
     assert inflight_1 + inflight_2 == 5
 
+    # The pool updates in_flight_requests when the response is done,
+    # after it sent the status, so wait for :done.
     Enum.each(refs, fn req_ref ->
       assert_receive {^req_ref, {:status, 200}}, 1000
+      assert_receive {^req_ref, :done}, 1000
     end)
 
     assert {:ok,
