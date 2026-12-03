@@ -454,7 +454,8 @@ defmodule Finch do
           end
 
         _ ->
-          :ok
+          # The supervisor may be shutting down after its last pool stopped on idle
+          if Pool.Manager.pool_started?(name, pool), do: :ok, else: start_pool(name, pool, opts)
       end
     else
       raise ArgumentError, "Finch instance #{inspect(name)} is not running"

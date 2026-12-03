@@ -198,6 +198,67 @@ defmodule Finch.HTTP1.PoolIdleTerminationTest do
     end
   end
 
+  describe "start_pool/3 that races the idle stop" do
+    test "revives the pool when it arrives during the grace period", %{
+      bypass: bypass,
+      finch_name: finch_name
+    } do
+      start_supervised!({Finch, name: finch_name})
+      :ok = start_pool(bypass, finch_name, pool_max_idle_time: @idle)
+      assert [{pool, _}] = pools(bypass, finch_name)
+
+      # The idle pool leaves the registry first and stops 1 s later.
+      assert eventually(fn -> pools(bypass, finch_name) == [] end)
+      assert Process.alive?(pool)
+
+      assert :ok = start_pool(bypass, finch_name, size: 7)
+      assert [{^pool, _}] = pools(bypass, finch_name)
+    end
+
+    test "starts a new pool when the pool supervisor shuts down", %{
+      bypass: bypass,
+      finch_name: finch_name
+    } do
+      start_supervised!({Finch, name: finch_name})
+      :ok = start_pool(bypass, finch_name, pool_max_idle_time: @idle)
+      supervisor = pool_supervisor(bypass, finch_name)
+      [{_id, pool, :worker, _modules}] = Supervisor.which_children(supervisor)
+      pool_ref = Process.monitor(pool)
+      supervisor_ref = Process.monitor(supervisor)
+
+      # The pool stops on idle, but its supervisor cannot react yet, so the
+      # supervisor stays registered while no pool is left under it.
+      :ok = :sys.suspend(supervisor)
+      assert_receive {:DOWN, ^pool_ref, :process, ^pool, {:shutdown, :idle_timeout}}, @wait
+      assert eventually(fn -> exit_queued?(supervisor, pool) end)
+      assert pools(bypass, finch_name) == []
+
+      # start_pool/3 finds the stale supervisor and waits on it.
+      task = Task.async(fn -> start_pool(bypass, finch_name, size: 7) end)
+
+      assert eventually(fn ->
+               {:messages, messages} = Process.info(supervisor, :messages)
+
+               Enum.any?(messages, &match?({:"$gen_call", _, :which_children}, &1)) or
+                 not Process.alive?(task.pid)
+             end)
+
+      :ok = :sys.resume(supervisor)
+      assert_receive {:DOWN, ^supervisor_ref, :process, ^supervisor, :shutdown}, @wait
+      assert :ok = Task.await(task, @wait)
+
+      assert [{_pool, _}] = pools(bypass, finch_name)
+      assert {:ok, [%{pool_size: 7}]} = Finch.get_pool_status(finch_name, finch_pool(bypass))
+    end
+  end
+
+  defp start_pool(bypass, finch_name, pool_opts) do
+    pool_opts =
+      Keyword.merge([protocols: [:http1], size: 1, start_pool_metrics?: true], pool_opts)
+
+    Finch.start_pool(finch_name, finch_pool(bypass), pool_opts)
+  end
+
   defp start_finch!(finch_name, pool_opts) do
     default = Keyword.merge([protocols: [:http1], pool_max_idle_time: @idle], pool_opts)
     start_supervised!({Finch, name: finch_name, pools: %{default: default}})
