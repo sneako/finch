@@ -29,6 +29,10 @@ defmodule Finch.Error do
   defp format_reason(:read_only), do: "connection is closed for writing"
   defp format_reason(:could_not_connect), do: "could not connect"
   defp format_reason(:connection_dead), do: "connection is dead"
+
+  defp format_reason(:plain_http_proxying_unsupported),
+    do: "proxying plain HTTP is not supported on HTTP/2 pools"
+
   defp format_reason(reason), do: Atom.to_string(reason)
 
   @doc false

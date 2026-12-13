@@ -315,6 +315,57 @@ defmodule Finch.HTTP2.IntegrationTest do
     refute_receive _
   end
 
+  test "connects through the proxy in conn_opts", %{url: url} do
+    {:ok, proxy} = :gen_tcp.listen(0, mode: :binary, active: false)
+    {:ok, proxy_port} = :inet.port(proxy)
+
+    start_supervised!(
+      {Finch,
+       name: TestFinch,
+       pools: %{
+         url => [
+           protocols: [:http2],
+           conn_opts: [proxy: {:http, "localhost", proxy_port, []}]
+         ]
+       }}
+    )
+
+    assert {:ok, socket} = :gen_tcp.accept(proxy, 1_000)
+    assert {:ok, "CONNECT " <> _} = :gen_tcp.recv(socket, 0, 1_000)
+    :ok = :gen_tcp.close(socket)
+    stop_supervised!(TestFinch)
+  end
+
+  test "does not proxy plain HTTP" do
+    {:ok, proxy} = :gen_tcp.listen(0, [])
+    {:ok, proxy_port} = :inet.port(proxy)
+    parent = self()
+
+    :telemetry.attach(
+      "plain-http-proxy",
+      [:finch, :connect, :stop],
+      fn _event, _measurements, meta, _config -> send(parent, meta) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach("plain-http-proxy") end)
+
+    start_supervised!(
+      {Finch,
+       name: TestFinch,
+       pools: %{
+         "http://localhost:#{proxy_port}" => [
+           protocols: [:http2],
+           conn_opts: [proxy: {:http, "localhost", proxy_port, []}]
+         ]
+       }}
+    )
+
+    assert_receive %{error: %Finch.Error{reason: :plain_http_proxying_unsupported} = error}, 1_000
+    assert Exception.message(error) == "proxying plain HTTP is not supported on HTTP/2 pools"
+    assert {:error, :timeout} = :gen_tcp.accept(proxy, 0)
+  end
+
   defp waiting_pool(pool) do
     {supervisor, _, _, _} = Finch.Pool.Manager.get_pool_supervisor(TestFinch, pool)
     [{_, pid, _, _}] = Supervisor.which_children(supervisor)

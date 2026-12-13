@@ -314,7 +314,7 @@ defmodule Finch.HTTP2.Pool do
 
     start = Telemetry.start(:connect, metadata)
 
-    case HTTP2.connect(data.pool.scheme, data.pool.host, data.pool.port, data.connect_opts) do
+    case connect(data.pool, data.connect_opts) do
       {:ok, conn} ->
         Telemetry.stop(:connect, start, metadata)
         SSL.maybe_log_secrets(data.pool.scheme, data.connect_opts, conn)
@@ -935,6 +935,19 @@ defmodule Finch.HTTP2.Pool do
 
       {:pop, {nil, _data}} ->
         :keep_state_and_data
+    end
+  end
+
+  # We have to use Mint's top-level connect function or else proxying won't work (the same
+  # as for HTTP/1 in Finch.HTTP1.Conn). So we force the connection to use http2.
+  defp connect(pool, connect_opts) do
+    if pool.scheme == :http and Keyword.has_key?(connect_opts, :proxy) do
+      # Mint proxies plain HTTP (not HTTPS) by forwarding HTTP/1 requests, which this pool
+      # cannot send.
+      {:error, Error.exception(:plain_http_proxying_unsupported)}
+    else
+      conn_opts = Keyword.put(connect_opts, :protocols, [:http2])
+      Mint.HTTP.connect(pool.scheme, pool.host, pool.port, conn_opts)
     end
   end
 
