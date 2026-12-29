@@ -961,6 +961,52 @@ defmodule Finch.HTTP2.PoolTest do
 
       assert_receive {:resp, {:error, %Finch.Error{reason: :timeout}, _acc}}, 500
     end
+
+    for timeout <- [:receive_timeout, :request_timeout] do
+      test "#{timeout} replies to a sync caller whose body is still being sent", %{request: req} do
+        {:ok, pool} =
+          start_server_and_connect_with([server_settings: [initial_window_size: 0]], fn port ->
+            start_pool(port)
+          end)
+
+        req = %{req | body: "blocked body"}
+        opts = Keyword.put([receive_timeout: :infinity], unquote(timeout), 50)
+        caller = Task.async(fn -> request(pool, req, opts) end)
+
+        assert_recv_frames([headers(stream_id: stream_id)])
+        assert_recv_frames([rst_stream(stream_id: ^stream_id, error_code: :cancel)])
+
+        assert {:error, %Finch.Error{reason: :timeout}, _acc} = Task.await(caller, 1000)
+      end
+    end
+
+    test "a timeout while sending the body leaves no response messages behind", %{request: req} do
+      {:ok, pool} =
+        start_server_and_connect_with([server_settings: [initial_window_size: 0]], fn port ->
+          start_pool(port)
+        end)
+
+      req = %{req | body: "blocked body"}
+
+      caller =
+        Task.async(fn ->
+          response = request(pool, req, receive_timeout: 50)
+          {response, Process.info(self(), :messages)}
+        end)
+
+      assert_recv_frames([headers(stream_id: stream_id)])
+
+      server_send_frames([
+        headers(
+          stream_id: stream_id,
+          hbf: server_encode_headers([{":status", "200"}]),
+          flags: set_flags(:headers, [:end_headers])
+        )
+      ])
+
+      assert {{:error, %Finch.Error{reason: :timeout}, _acc}, {:messages, []}} =
+               Task.await(caller, 1000)
+    end
   end
 
   describe "async requests" do
