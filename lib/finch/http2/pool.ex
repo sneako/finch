@@ -588,11 +588,17 @@ defmodule Finch.HTTP2.Pool do
         # request is still sending data and should be discarded
         {ref, %{stream: %{status: :streaming}} = request}, data ->
           {^request, data} = pop_request(data, ref)
-          reply(request, {:error, Error.exception(:read_only)})
+          reply(request, {:error, discard_error(request)})
           data
       end)
 
-    {:keep_state, data}
+    # Discarding uploads may leave no requests, but a state enter call can't change
+    # the state. A zero timeout is handled before the next message.
+    {:keep_state, data, {:state_timeout, 0, :continue}}
+  end
+
+  def connected_read_only(:state_timeout, :continue, data) do
+    continue_read_only(data)
   end
 
   def connected_read_only({:call, from}, :ready?, _data) do
@@ -700,6 +706,15 @@ defmodule Finch.HTTP2.Pool do
   def connected_read_only({:timeout, {:request_timeout, ref}}, _content, data) do
     handle_read_only_timeout(data, ref)
   end
+
+  # `:read_only` means that the request can be sent again. Lists and file streams
+  # start over, but any other enumerable may lose the part that was already
+  # consumed, so it gets another reason.
+  defp discard_error(%{stream: %{body: {:stream, enumerable}}})
+       when not is_list(enumerable) and not is_struct(enumerable, File.Stream),
+       do: Error.exception(:connection_closed)
+
+  defp discard_error(_request), do: Error.exception(:read_only)
 
   defp handle_read_only_timeout(data, ref) do
     # The timer might have fired in the moment when we received the whole
