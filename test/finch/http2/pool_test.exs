@@ -1569,6 +1569,57 @@ defmodule Finch.HTTP2.PoolTest do
     end
   end
 
+  describe "retries after :read_only" do
+    test "a streamed body is not sent again", %{test: finch_name} do
+      server_opts = [server_settings: [initial_window_size: 0]]
+
+      url =
+        start_server_and_connect_with([assert_registered: false] ++ server_opts, fn port ->
+          url = "https://localhost:#{port}"
+          conn_opts = [transport_opts: [verify: :verify_none]]
+          pools = %{url => [protocols: [:http2], conn_opts: conn_opts]}
+          start_supervised!({Finch, name: finch_name, pools: pools})
+          url
+        end)
+
+      {:ok, device} = StringIO.open("blocked body")
+      request = Finch.build(:post, url, [], {:stream, IO.binstream(device, 5)})
+      caller = Task.async(fn -> Finch.request(request, finch_name) end)
+
+      assert_recv_frames([headers(stream_id: stream_id)])
+
+      server_send_frames([
+        goaway(last_stream_id: stream_id, error_code: :no_error, debug_data: "bye")
+      ])
+
+      assert {:error, %Finch.Error{reason: :connection_closed}} = Task.await(caller, 1000)
+    end
+
+    test "only a streamed body that can start over is reported as :read_only", %{request: req} do
+      {:ok, pool} =
+        start_server_and_connect_with([server_settings: [initial_window_size: 0]], fn port ->
+          start_pool(port)
+        end)
+
+      {:ok, device} = StringIO.open("blocked body")
+
+      [list, file, other] =
+        for stream <- [["blocked body"], File.stream!(__ENV__.file), IO.binstream(device, 5)] do
+          Pool.async_request(pool, %{req | body: {:stream, stream}}, nil, [])
+        end
+
+      assert_recv_frames([headers(), headers(), headers(stream_id: stream_id)])
+
+      server_send_frames([
+        goaway(last_stream_id: stream_id, error_code: :no_error, debug_data: "bye")
+      ])
+
+      assert_receive {^list, {:error, %Finch.Error{reason: :read_only}}}
+      assert_receive {^file, {:error, %Finch.Error{reason: :read_only}}}
+      assert_receive {^other, {:error, %Finch.Error{reason: :connection_closed}}}
+    end
+  end
+
   describe "leaving read-only state" do
     test "a synchronous caller that exits while read-only lets the pool disconnect", %{
       request: req

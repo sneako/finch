@@ -693,8 +693,12 @@ defmodule Finch do
   >
   > If the HTTP/2 pool this request is dispatched to is currently draining (see
   > `http2: [max_connection_age: ...]`), the request is automatically retried on a fresh
-  > pool. The retry is transparent to the caller. See `async_request/3` for the async
-  > variant, which does not retry automatically.
+  > pool. The retry is transparent to the caller. Once Finch has started sending a
+  > `{:stream, enumerable}` body, the request is only retried when `enumerable` is a list
+  > or a `File.stream!/1`. Any other enumerable might not start over once part of it has
+  > been read, so Finch returns `{:error, %Finch.Error{reason: :connection_closed}}`
+  > instead. See `async_request/3` for the async variant, which does not retry
+  > automatically.
 
   ## Options
 
@@ -782,8 +786,12 @@ defmodule Finch do
   >
   > If the HTTP/2 pool this request is dispatched to is currently draining (see
   > `http2: [max_connection_age: ...]`), the request is automatically retried on a fresh
-  > pool. The retry is transparent to the caller. See `async_request/3` for the async
-  > variant, which does not retry automatically.
+  > pool. The retry is transparent to the caller. Once Finch has started sending a
+  > `{:stream, enumerable}` body, the request is only retried when `enumerable` is a list
+  > or a `File.stream!/1`. Any other enumerable might not start over once part of it has
+  > been read, so Finch returns `{:error, %Finch.Error{reason: :connection_closed}}`
+  > instead. See `async_request/3` for the async variant, which does not retry
+  > automatically.
 
   ## Options
 
@@ -879,8 +887,12 @@ defmodule Finch do
   >
   > If the HTTP/2 pool this request is dispatched to is currently draining (see
   > `http2: [max_connection_age: ...]`), the request is automatically retried on a fresh
-  > pool. The retry is transparent to the caller. See `async_request/3` for the async
-  > variant, which does not retry automatically.
+  > pool. The retry is transparent to the caller. Once Finch has started sending a
+  > `{:stream, enumerable}` body, the request is only retried when `enumerable` is a list
+  > or a `File.stream!/1`. Any other enumerable might not start over once part of it has
+  > been read, so Finch returns `{:error, %Finch.Error{reason: :connection_closed}}`
+  > instead. See `async_request/3` for the async variant, which does not retry
+  > automatically.
 
   ## Options
 
