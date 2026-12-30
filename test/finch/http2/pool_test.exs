@@ -1727,6 +1727,41 @@ defmodule Finch.HTTP2.PoolTest do
       assert :ok = Pool.cancel_async_request(ref)
       assert_receive {:DOWN, ^pool_ref, :process, ^pool, :normal}, 1_000
     end
+
+    test "GOAWAY during the only upload lets the pool disconnect", %{request: req} do
+      {:ok, pool} =
+        start_server_and_connect_with([server_settings: [initial_window_size: 0]], fn port ->
+          start_pool(port)
+        end)
+
+      req = %{req | body: "blocked body"}
+      ref = Pool.async_request(pool, req, nil, receive_timeout: :infinity)
+
+      assert_recv_frames([headers(stream_id: stream_id)])
+
+      server_send_frames([
+        goaway(last_stream_id: stream_id, error_code: :no_error, debug_data: "bye")
+      ])
+
+      assert_receive {^ref, {:error, %Finch.Error{reason: :read_only}}}
+      assert {:disconnected, _data} = :sys.get_state(pool)
+    end
+
+    test "a draining pool stops when its only request is an upload", %{request: req} do
+      {:ok, pool} =
+        start_server_and_connect_with([server_settings: [initial_window_size: 0]], fn port ->
+          start_pool(port, max_connection_age: 200, max_connection_age_jitter: 0)
+        end)
+
+      pool_ref = Process.monitor(pool)
+
+      req = %{req | body: "blocked body"}
+      ref = Pool.async_request(pool, req, nil, receive_timeout: :infinity)
+
+      assert_recv_frames([headers(stream_id: _stream_id)])
+      assert_receive {^ref, {:error, %Finch.Error{reason: :read_only}}}, 500
+      assert_receive {:DOWN, ^pool_ref, :process, ^pool, :normal}, 1_000
+    end
   end
 
   describe "pool registration" do

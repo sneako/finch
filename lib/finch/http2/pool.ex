@@ -592,7 +592,13 @@ defmodule Finch.HTTP2.Pool do
           data
       end)
 
-    {:keep_state, data}
+    # Discarding uploads may leave no requests, but a state enter call can't change
+    # the state. A zero timeout is handled before the next message.
+    {:keep_state, data, {:state_timeout, 0, :continue}}
+  end
+
+  def connected_read_only(:state_timeout, :continue, data) do
+    continue_read_only(data)
   end
 
   def connected_read_only({:call, from}, :ready?, _data) do
